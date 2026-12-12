@@ -1,6 +1,6 @@
 # Family Health Records (Android)
 
-Phase 1 to 3 preview: profile cards, dashboard, timeline, event documents, medicines (confirm before activating), bills and account screens. It uses sample data. Supabase, Google sign-in, PDF upload and AI extraction come in the next phases.
+Phase 2: Google sign-in and people saved in your Supabase account. Timeline, medicines and bills fill up in later phases (PDF upload and AI extraction).
 
 ## Get the APK with no software on your computer
 1. On github.com click **+ > New repository**. Name it `family-health-records`, choose **Private**, click **Create repository**.

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'data.dart';
@@ -33,8 +34,38 @@ Widget glass(Widget child) => Container(
       ),
     );
 
-class LoginScreen extends StatelessWidget {
+class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
+  @override
+  State<LoginScreen> createState() => _LoginState();
+}
+
+class _LoginState extends State<LoginScreen> {
+  StreamSubscription<AuthState>? sub;
+  @override
+  void initState() {
+    super.initState();
+    sub = sb.auth.onAuthStateChange.listen((d) {
+      if (d.session != null && mounted) {
+        Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const HomeScreen()), (r) => false);
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    sub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _signIn() async {
+    try {
+      await sb.auth.signInWithOAuth(OAuthProvider.google, redirectTo: 'io.familyhealth.app://login-callback');
+    } catch (e) {
+      if (mounted) say(context, 'Sign-in failed: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -48,11 +79,9 @@ class LoginScreen extends StatelessWidget {
           const Text('Keep every prescription, report and bill for your family in one private place.', textAlign: TextAlign.center, style: TextStyle(color: muted)),
           const SizedBox(height: 28),
           OutlinedButton(
-            onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const HomeScreen())),
+            onPressed: _signIn,
             child: const Padding(padding: EdgeInsets.all(10), child: Text('Continue with Google')),
           ),
-          const SizedBox(height: 12),
-          const Text('Preview: real Google sign-in is connected in the next phase.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)),
         ]),
       ),
     );
@@ -67,6 +96,25 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeState extends State<HomeScreen> {
   final pc = PageController(viewportFraction: 0.82);
+  bool loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final rows = await sb.from('individuals').select().order('created_at');
+      people
+        ..clear()
+        ..addAll(rows.map<Person>((r) => Person(r['full_name'] as String, r['date_of_birth'] as String, (r['blood_group'] ?? '') as String, (r['gender'] ?? '') as String)..id = r['id'] as String));
+    } catch (e) {
+      if (mounted) say(context, 'Could not load your people: $e');
+    }
+    if (mounted) setState(() => loading = false);
+  }
 
   Future<void> _add() async {
     final n = TextEditingController(), d = TextEditingController(), b = TextEditingController(text: 'O+');
@@ -87,7 +135,12 @@ class _HomeState extends State<HomeScreen> {
     );
     if (!mounted) return;
     if (ok == true && n.text.trim().isNotEmpty && DateTime.tryParse(d.text.trim()) != null) {
-      setState(() => people.add(Person(n.text.trim(), d.text.trim(), b.text.trim(), '')));
+      try {
+        await sb.from('individuals').insert({'full_name': n.text.trim(), 'date_of_birth': d.text.trim(), 'blood_group': b.text.trim()});
+        await _load();
+      } catch (e) {
+        if (mounted) say(context, 'Could not save: $e');
+      }
     } else if (ok == true) {
       say(context, 'Enter a name and a date like 1990-05-21');
     }
@@ -106,11 +159,12 @@ class _HomeState extends State<HomeScreen> {
       ),
     );
     if (ok == true) {
-      setState(() {
-        events.removeWhere((e) => e.person == p);
-        meds.removeWhere((m) => m.person == p);
-        people.remove(p);
-      });
+      try {
+        await sb.from('individuals').delete().eq('id', p.id);
+        await _load();
+      } catch (e) {
+        if (mounted) say(context, 'Could not delete: $e');
+      }
     }
   }
 
@@ -164,7 +218,7 @@ class _HomeState extends State<HomeScreen> {
       appBar: AppBar(title: const Text('Family records'), actions: [
         IconButton(icon: const Icon(Icons.account_circle_outlined), onPressed: () => push(context, const AccountScreen())),
       ]),
-      body: PageView.builder(
+      body: loading ? const Center(child: CircularProgressIndicator()) : PageView.builder(
         controller: pc,
         itemCount: people.length + 1,
         itemBuilder: (ctx, i) {
@@ -446,17 +500,21 @@ class AccountScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Account')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        const ListTile(leading: CircleAvatar(child: Text('SU')), title: Text('Sample User'), subtitle: Text('sample.user@gmail.com')),
+        ListTile(leading: const CircleAvatar(child: Icon(Icons.person)), title: Text(sb.auth.currentUser?.email ?? 'Signed in')),
         const SizedBox(height: 8),
-        FilledButton(onPressed: () => say(context, 'Backup connects to Supabase in the next phase'), child: const Text('Back up now')),
+        FilledButton(onPressed: () => say(context, 'Your people are already saved in your account'), child: const Text('Back up now')),
         const SizedBox(height: 10),
         OutlinedButton(onPressed: () => say(context, 'Restore arrives in the next phase'), child: const Text('Restore from backup')),
         const SizedBox(height: 10),
         OutlinedButton(
-          onPressed: () => Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (r) => false),
+          onPressed: () async {
+            await sb.auth.signOut();
+            if (!context.mounted) return;
+            Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (r) => false);
+          },
           child: const Text('Sign out'),
         ),
-        const Padding(padding: EdgeInsets.only(top: 20), child: Text('Sample data only. This app keeps records and is not medical advice.', style: TextStyle(color: muted, fontSize: 12))),
+        const Padding(padding: EdgeInsets.only(top: 20), child: Text('This app keeps records and is not medical advice.', style: TextStyle(color: muted, fontSize: 12))),
       ]),
     );
   }

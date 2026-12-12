@@ -23,10 +23,10 @@ Widget glass(Widget child) => Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(28),
               border: Border.all(color: const Color(0x3DFFFFFF)),
-              gradient: const LinearGradient(
+              gradient: LinearGradient(
                 begin: Alignment.topRight,
                 end: Alignment.bottomLeft,
-                colors: [Color(0xFF6366F1), Color(0x552E2A8F)],
+                colors: isDark ? const [Color(0xFF6366F1), Color(0x552E2A8F)] : const [Color(0xFF6366F1), Color(0xFF3B3AA8)],
               ),
             ),
             child: child,
@@ -219,7 +219,11 @@ class _HomeState extends State<HomeScreen> {
       appBar: AppBar(title: const Text('Family records'), actions: [
         IconButton(icon: const Icon(Icons.account_circle_outlined), onPressed: () => push(context, const AccountScreen())),
       ]),
-      body: loading ? const Center(child: CircularProgressIndicator()) : PageView.builder(
+      body: loading ? const Center(child: CircularProgressIndicator()) : Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                height: MediaQuery.of(context).size.height * 0.5,
+                child: PageView.builder(
         controller: pc,
         itemCount: people.length + 1,
         itemBuilder: (ctx, i) {
@@ -242,6 +246,8 @@ class _HomeState extends State<HomeScreen> {
           return _card(people[i]);
         },
       ),
+              ),
+            ),
     );
   }
 }
@@ -257,7 +263,7 @@ class DashboardScreen extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(18)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            Icon(i, color: const Color(0xFF9A9DFF), size: 28),
+            Icon(i, color: accent, size: 28),
             Text(t, style: const TextStyle(fontWeight: FontWeight.w600)),
           ]),
         ),
@@ -380,7 +386,7 @@ Widget docRow(BuildContext c, String name, String sub) => Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(16)),
       child: Row(children: [
-        const Icon(Icons.picture_as_pdf_outlined, color: Color(0xFF9A9DFF)),
+        Icon(Icons.picture_as_pdf_outlined, color: accent),
         const SizedBox(width: 12),
         Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),

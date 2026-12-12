@@ -4,10 +4,12 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 SupabaseClient get sb => Supabase.instance.client;
 
 const bg = Color(0xFF141517);
-const cardBg = Color(0xFF1F2124);
+bool isDark = true;
+Color get cardBg => isDark ? const Color(0xFF1F2124) : Colors.white;
+Color get accent => isDark ? const Color(0xFF9A9DFF) : const Color(0xFF4346C4);
 const violet = Color(0xFF5B5EE6);
 const violetDeep = Color(0xFF2E2A8F);
-const muted = Color(0xFF9CA3AB);
+const muted = Color(0xFF6F7780);
 
 class Person {
   String name, dob, blood, gender, followUp;

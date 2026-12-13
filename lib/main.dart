@@ -1,15 +1,20 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'config.dart';
 import 'data.dart';
 import 'screens.dart';
 
-const supabaseUrl = String.fromEnvironment('SUPABASE_URL');
-const supabaseKey = String.fromEnvironment('SUPABASE_ANON_KEY');
+final configured = supabaseUrl.startsWith('https://') && supabaseAnonKey.length > 40;
+String initError = '';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (supabaseUrl.isNotEmpty) {
-    await Supabase.initialize(url: supabaseUrl, anonKey: supabaseKey);
+  if (configured) {
+    try {
+      await Supabase.initialize(url: supabaseUrl, anonKey: supabaseAnonKey);
+    } catch (e) {
+      initError = '$e';
+    }
   }
   runApp(const App());
 }
@@ -43,12 +48,12 @@ class _AppState extends State<App> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     isDark = WidgetsBinding.instance.platformDispatcher.platformBrightness == Brightness.dark;
     Widget start;
-    if (supabaseUrl.isEmpty) {
-      start = const Scaffold(
+    if (!configured || initError.isNotEmpty) {
+      start = Scaffold(
         body: Center(
           child: Padding(
-            padding: EdgeInsets.all(28),
-            child: Text('Supabase is not configured. Add the SUPABASE_URL and SUPABASE_ANON_KEY secrets in GitHub and build again.', textAlign: TextAlign.center),
+            padding: const EdgeInsets.all(28),
+            child: Text(initError.isNotEmpty ? 'Could not start: $initError' : 'Setup needed: open lib/config.dart on GitHub, paste your Supabase URL and anon key, then build again.', textAlign: TextAlign.center),
           ),
         ),
       );

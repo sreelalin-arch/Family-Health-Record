@@ -14,3 +14,6 @@ Phase 2: Google sign-in and people saved in your Supabase account. Timeline, med
 Supabase setup (`supabase/migrations/001_schema.sql` is ready to paste in the SQL Editor), Google sign-in, PDF upload, AI extraction through a secure Edge Function, and real search.
 
 Never commit API keys, passwords or real patient documents.
+
+## Supabase keys
+Open `lib/config.dart`, paste your Supabase Project URL and anon key between the quotes, commit, and the APK builds automatically.

@@ -1,0 +1,12 @@
+name: family_health
+description: Personal and family medical record manager.
+publish_to: none
+version: 0.1.0+1
+environment:
+  sdk: ^3.0.0
+dependencies:
+  flutter:
+    sdk: flutter
+  supabase_flutter: ^2.5.0
+flutter:
+  uses-material-design: true

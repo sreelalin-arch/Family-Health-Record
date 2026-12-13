@@ -20,6 +20,13 @@ jobs:
           flutter create --platforms=android --org com.familyhealth --project-name family_health tmp_app
           cp -r tmp_app/android ./android
           rm -rf tmp_app
+      - name: Allow internet, sign-in redirect, app name and icon
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          cp -r icons/mipmap-* android/app/src/main/res/
+          sed -i 's|android:label="family_health"|android:label="Family Health"|' $M
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><application|' $M
+          sed -i '0,/<\/activity>/s|</activity>|<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="io.familyhealth.app" android:host="login-callback"/></intent-filter></activity>|' $M
       - run: flutter pub get
       - run: flutter build apk --release
       - uses: actions/upload-artifact@v4

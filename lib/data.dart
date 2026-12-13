@@ -1,0 +1,128 @@
+import 'dart:convert';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+const bg = Color(0xFF141517);
+bool isDark = true;
+Color get cardBg => isDark ? const Color(0xFF1F2124) : Colors.white;
+Color get accent => isDark ? const Color(0xFF9A9DFF) : const Color(0xFF4346C4);
+const violet = Color(0xFF5B5EE6);
+const muted = Color(0xFF6F7780);
+
+String newId() => DateTime.now().microsecondsSinceEpoch.toString();
+
+class Person {
+  String name, dob, blood, gender, followUp;
+  String id = '';
+  Person(this.name, this.dob, this.blood, this.gender, [this.followUp = '']);
+  int get age => DateTime.now().difference(DateTime.parse(dob)).inDays ~/ 365;
+  String get initials => name
+      .trim()
+      .split(' ')
+      .where((w) => w.isNotEmpty)
+      .map((w) => w[0].toUpperCase())
+      .take(2)
+      .join();
+}
+
+class Event {
+  final Person person;
+  final String date, category, title, hospital, doctor, summary;
+  final List<String> docs;
+  final int amount;
+  Event(this.person, this.date, this.category, this.title, this.hospital,
+      this.doctor, this.summary, this.docs, this.amount);
+}
+
+class Med {
+  final Person person;
+  final String name, food, start;
+  final int? morning, afternoon, night;
+  final int days;
+  bool confirmed;
+  Med(this.person, this.name, this.morning, this.afternoon, this.night,
+      this.days, this.start, this.food, this.confirmed);
+  DateTime get end => DateTime.parse(start).add(Duration(days: days));
+}
+
+String fmt(String d) {
+  const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  final t = DateTime.parse(d);
+  return '${t.day.toString().padLeft(2, '0')} ${m[t.month - 1]} ${t.year}';
+}
+
+String fmtDate(DateTime t) => fmt(t.toIso8601String().substring(0, 10));
+String dose(int? v) => v == null ? '?' : '$v';
+
+final people = <Person>[];
+final events = <Event>[];
+final meds = <Med>[];
+
+String exportJson() => jsonEncode({
+      'people': [
+        for (final p in people) {'id': p.id, 'name': p.name, 'dob': p.dob, 'blood': p.blood, 'gender': p.gender, 'followUp': p.followUp}
+      ],
+      'events': [
+        for (final e in events)
+          {'person': e.person.id, 'date': e.date, 'category': e.category, 'title': e.title, 'hospital': e.hospital, 'doctor': e.doctor, 'summary': e.summary, 'docs': e.docs, 'amount': e.amount}
+      ],
+      'meds': [
+        for (final m in meds)
+          {'person': m.person.id, 'name': m.name, 'food': m.food, 'start': m.start, 'morning': m.morning, 'afternoon': m.afternoon, 'night': m.night, 'days': m.days, 'confirmed': m.confirmed}
+      ],
+    });
+
+bool applyJson(String raw) {
+  try {
+    final j = jsonDecode(raw) as Map<String, dynamic>;
+    final ps = <Person>[];
+    final es = <Event>[];
+    final ms = <Med>[];
+    for (final x in j['people'] as List) {
+      final m = x as Map<String, dynamic>;
+      ps.add(Person(m['name'] as String, m['dob'] as String, (m['blood'] ?? '') as String, (m['gender'] ?? '') as String, (m['followUp'] ?? '') as String)..id = m['id'] as String);
+    }
+    Person? find(String id) {
+      for (final p in ps) {
+        if (p.id == id) return p;
+      }
+      return null;
+    }
+
+    for (final x in (j['events'] ?? []) as List) {
+      final m = x as Map<String, dynamic>;
+      final p = find(m['person'] as String);
+      if (p == null) continue;
+      es.add(Event(p, m['date'] as String, m['category'] as String, m['title'] as String, (m['hospital'] ?? '') as String, (m['doctor'] ?? '') as String, (m['summary'] ?? '') as String, List<String>.from(m['docs'] as List), (m['amount'] ?? 0) as int));
+    }
+    for (final x in (j['meds'] ?? []) as List) {
+      final m = x as Map<String, dynamic>;
+      final p = find(m['person'] as String);
+      if (p == null) continue;
+      ms.add(Med(p, m['name'] as String, m['morning'] as int?, m['afternoon'] as int?, m['night'] as int?, m['days'] as int, m['start'] as String, m['food'] as String, m['confirmed'] as bool));
+    }
+    people
+      ..clear()
+      ..addAll(ps);
+    events
+      ..clear()
+      ..addAll(es);
+    meds
+      ..clear()
+      ..addAll(ms);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+Future<void> loadStore() async {
+  final sp = await SharedPreferences.getInstance();
+  final raw = sp.getString('data');
+  if (raw != null) applyJson(raw);
+}
+
+Future<void> saveStore() async {
+  final sp = await SharedPreferences.getInstance();
+  await sp.setString('data', exportJson());
+}

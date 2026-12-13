@@ -1,0 +1,725 @@
+import 'dart:ui';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'data.dart';
+
+void push(BuildContext c, Widget w) => Navigator.push(c, MaterialPageRoute(builder: (_) => w));
+void say(BuildContext c, String t) => ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(t)));
+
+Widget glass(Widget child) => Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(28),
+        boxShadow: const [BoxShadow(color: Color(0x885B5EE6), blurRadius: 30, offset: Offset(0, 16), spreadRadius: -14)],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(28),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: const Color(0x3DFFFFFF)),
+              gradient: LinearGradient(
+                begin: Alignment.topRight,
+                end: Alignment.bottomLeft,
+                colors: isDark ? const [Color(0xFF6366F1), Color(0x552E2A8F)] : const [Color(0xFF6366F1), Color(0xFF3B3AA8)],
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+
+Future<String?> pickDate(BuildContext c, String? initial) async {
+  final d = await showDatePicker(
+    context: c,
+    initialDate: DateTime.tryParse(initial ?? '') ?? DateTime.now(),
+    firstDate: DateTime(1920),
+    lastDate: DateTime(2100),
+  );
+  if (d == null) return null;
+  return d.toIso8601String().substring(0, 10);
+}
+
+Future<bool> confirmDelete(BuildContext c, String what) async {
+  final ok = await showDialog<bool>(
+    context: c,
+    builder: (ctx) => AlertDialog(
+      title: Text('Delete $what?'),
+      content: const Text('This cannot be undone.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Yes, delete')),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+Future<void> personForm(BuildContext context, Person? p) async {
+  final n = TextEditingController(text: p?.name ?? '');
+  final b = TextEditingController(text: p?.blood ?? '');
+  final f = TextEditingController(text: p?.followUp ?? '');
+  String dob = p?.dob ?? '';
+  String gender = p?.gender ?? '';
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => AlertDialog(
+        title: Text(p == null ? 'Add individual' : 'Edit individual'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(controller: n, decoration: const InputDecoration(labelText: 'Full name')),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: () async {
+                final d = await pickDate(ctx, dob.isEmpty ? '1990-01-01' : dob);
+                if (d != null) set(() => dob = d);
+              },
+              child: Text(dob.isEmpty ? 'Pick date of birth' : 'Born ${fmt(dob)}'),
+            ),
+            TextField(controller: b, decoration: const InputDecoration(labelText: 'Blood group (for example B+)')),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, children: [
+              for (final g in ['Female', 'Male', 'Other'])
+                ChoiceChip(label: Text(g), selected: gender == g, onSelected: (_) => set(() => gender = gender == g ? '' : g)),
+            ]),
+            TextField(controller: f, decoration: const InputDecoration(labelText: 'Next follow-up (optional)')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    ),
+  );
+  if (ok != true) return;
+  if (n.text.trim().isEmpty || dob.isEmpty) {
+    if (context.mounted) say(context, 'Enter a name and pick a date of birth');
+    return;
+  }
+  if (p == null) {
+    people.add(Person(n.text.trim(), dob, b.text.trim(), gender, f.text.trim())..id = newId());
+  } else {
+    p.name = n.text.trim();
+    p.dob = dob;
+    p.blood = b.text.trim();
+    p.gender = gender;
+    p.followUp = f.text.trim();
+  }
+  await saveStore();
+}
+
+Future<void> eventForm(BuildContext context, Person p, [String? category]) async {
+  String cat = category ?? 'Consultation';
+  String date = DateTime.now().toIso8601String().substring(0, 10);
+  final title = TextEditingController();
+  final hosp = TextEditingController();
+  final doc = TextEditingController();
+  final sum = TextEditingController();
+  final amt = TextEditingController();
+  final docs = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => AlertDialog(
+        title: const Text('Add medical record'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Wrap(spacing: 6, children: [
+              for (final c in ['Consultation', 'Laboratory', 'Admission', 'Discharge'])
+                ChoiceChip(label: Text(c), selected: cat == c, onSelected: (_) => set(() => cat = c)),
+            ]),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () async {
+                final d = await pickDate(ctx, date);
+                if (d != null) set(() => date = d);
+              },
+              child: Text('Date: ${fmt(date)}'),
+            ),
+            TextField(controller: title, decoration: const InputDecoration(labelText: 'Title (for example Cardiology follow-up)')),
+            TextField(controller: hosp, decoration: const InputDecoration(labelText: 'Hospital or clinic')),
+            TextField(controller: doc, decoration: const InputDecoration(labelText: 'Doctor')),
+            TextField(controller: sum, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes (diagnosis, advice)')),
+            TextField(controller: amt, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Bill amount in rupees (optional)')),
+            TextField(controller: docs, decoration: const InputDecoration(labelText: 'Documents (names, separated by commas)')),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    ),
+  );
+  if (ok != true) return;
+  if (title.text.trim().isEmpty) {
+    if (context.mounted) say(context, 'Enter a title');
+    return;
+  }
+  final names = docs.text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+  events.add(Event(p, date, cat, title.text.trim(), hosp.text.trim(), doc.text.trim(), sum.text.trim(), names, int.tryParse(amt.text.trim()) ?? 0));
+  await saveStore();
+}
+
+Future<void> medForm(BuildContext context, Person p) async {
+  String start = DateTime.now().toIso8601String().substring(0, 10);
+  String food = 'After food';
+  final name = TextEditingController();
+  final m = TextEditingController();
+  final a = TextEditingController();
+  final n = TextEditingController();
+  final days = TextEditingController();
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, set) => AlertDialog(
+        title: const Text('Add medicine'),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'Medicine and strength')),
+            Row(children: [
+              Expanded(child: TextField(controller: m, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Morning'))),
+              const SizedBox(width: 8),
+              Expanded(child: TextField(controller: a, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Afternoon'))),
+              const SizedBox(width: 8),
+              Expanded(child: TextField(controller: n, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Night'))),
+            ]),
+            const Text('Leave a dose empty if it was not stated.', style: TextStyle(color: muted, fontSize: 12)),
+            TextField(controller: days, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Number of days')),
+            const SizedBox(height: 8),
+            OutlinedButton(
+              onPressed: () async {
+                final d = await pickDate(ctx, start);
+                if (d != null) set(() => start = d);
+              },
+              child: Text('Start date: ${fmt(start)}'),
+            ),
+            Wrap(spacing: 6, children: [
+              for (final f in ['After food', 'Before food', 'Any time'])
+                ChoiceChip(label: Text(f), selected: food == f, onSelected: (_) => set(() => food = f)),
+            ]),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    ),
+  );
+  if (ok != true) return;
+  final d = int.tryParse(days.text.trim());
+  if (name.text.trim().isEmpty || d == null || d < 1) {
+    if (context.mounted) say(context, 'Enter the medicine name and number of days');
+    return;
+  }
+  meds.add(Med(p, name.text.trim(), int.tryParse(m.text.trim()), int.tryParse(a.text.trim()), int.tryParse(n.text.trim()), d, start, food, true));
+  await saveStore();
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+  @override
+  State<HomeScreen> createState() => _HomeState();
+}
+
+class _HomeState extends State<HomeScreen> {
+  final pc = PageController(viewportFraction: 0.82);
+
+  Future<void> _add() async {
+    await personForm(context, null);
+    if (mounted) setState(() {});
+  }
+
+  void _menu(Person p) {
+    showModalBottomSheet(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: const Text('Edit details'),
+            onTap: () async {
+              Navigator.pop(ctx);
+              await personForm(context, p);
+              if (mounted) setState(() {});
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('Delete profile'),
+            onTap: () async {
+              Navigator.pop(ctx);
+              if (await confirmDelete(context, p.name)) {
+                events.removeWhere((e) => e.person == p);
+                meds.removeWhere((m) => m.person == p);
+                people.remove(p);
+                await saveStore();
+                if (mounted) setState(() {});
+              }
+            },
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _stat(String v, String l) => Expanded(
+        child: Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(color: const Color(0x1FFFFFFF), borderRadius: BorderRadius.circular(16), border: Border.all(color: const Color(0x30FFFFFF))),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(v, style: const TextStyle(fontWeight: FontWeight.w700, color: Colors.white)),
+            Text(l, style: const TextStyle(fontSize: 12, color: Color(0xCCFFFFFF))),
+          ]),
+        ),
+      );
+
+  Widget _card(Person p) {
+    final mine = events.where((e) => e.person == p);
+    final visits = mine.where((e) => e.category == 'Consultation').map((e) => e.date).toList()..sort();
+    final docs = mine.fold<int>(0, (a, e) => a + e.docs.length);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 12, 8, 36),
+      child: GestureDetector(
+        onTap: () async {
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => DashboardScreen(p)));
+          if (mounted) setState(() {});
+        },
+        onLongPress: () => _menu(p),
+        child: glass(Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            CircleAvatar(radius: 44, backgroundColor: const Color(0x33FFFFFF), child: Text(p.initials, style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w800, color: Colors.white))),
+            const SizedBox(height: 18),
+            Text(p.name, style: const TextStyle(fontSize: 25, fontWeight: FontWeight.w800, color: Colors.white)),
+            Text('Age ${p.age} · Born ${fmt(p.dob)}', style: const TextStyle(color: Color(0xE6FFFFFF))),
+            const SizedBox(height: 10),
+            Wrap(spacing: 8, children: [
+              if (p.blood.isNotEmpty) Chip(label: Text('Blood ${p.blood}')),
+              if (p.gender.isNotEmpty) Chip(label: Text(p.gender)),
+            ]),
+            const Spacer(),
+            Row(children: [
+              _stat(visits.isEmpty ? 'None yet' : fmt(visits.last), 'Last consultation'),
+              const SizedBox(width: 10),
+              _stat('$docs', 'Documents'),
+            ]),
+          ]),
+        )),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Family records'), actions: [
+        IconButton(
+          tooltip: 'Backup',
+          icon: const Icon(Icons.cloud_upload_outlined),
+          onPressed: () async {
+            await Navigator.push(context, MaterialPageRoute(builder: (_) => const BackupScreen()));
+            if (mounted) setState(() {});
+          },
+        ),
+      ]),
+      body: Column(children: [
+        SizedBox(
+          height: MediaQuery.of(context).size.height * 0.5,
+          child: PageView.builder(
+            controller: pc,
+            itemCount: people.length + 1,
+            itemBuilder: (ctx, i) {
+              if (i == people.length) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 12, 8, 36),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(28),
+                    onTap: _add,
+                    child: Container(
+                      decoration: BoxDecoration(borderRadius: BorderRadius.circular(28), border: Border.all(color: violet, width: 2)),
+                      child: const Center(
+                        child: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Icon(Icons.add, size: 48, color: violet),
+                          Text('Add individual', style: TextStyle(color: violet, fontWeight: FontWeight.w600)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                );
+              }
+              return _card(people[i]);
+            },
+          ),
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 24),
+          child: Text('Swipe to switch person. Tap a card to open it. Press and hold to edit or delete.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 13)),
+        ),
+      ]),
+    );
+  }
+}
+
+class DashboardScreen extends StatefulWidget {
+  final Person p;
+  const DashboardScreen(this.p, {super.key});
+  @override
+  State<DashboardScreen> createState() => _DashState();
+}
+
+class _DashState extends State<DashboardScreen> {
+  Widget _tile(IconData i, String t, Widget next) => InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () async {
+          await Navigator.push(context, MaterialPageRoute(builder: (_) => next));
+          if (mounted) setState(() {});
+        },
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(18)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+            Icon(i, color: accent, size: 28),
+            Text(t, style: const TextStyle(fontWeight: FontWeight.w600)),
+          ]),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final ev = events.where((e) => e.person == p).toList();
+    final docs = ev.fold<int>(0, (a, e) => a + e.docs.length);
+    final spent = ev.fold<int>(0, (a, e) => a + e.amount);
+    return Scaffold(
+      appBar: AppBar(title: Text(p.name)),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        glass(Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Next follow-up', style: TextStyle(color: Color(0xCCFFFFFF))),
+            Text(p.followUp.isEmpty ? 'Nothing scheduled' : p.followUp, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white)),
+            Text('$docs documents · ₹$spent spent', style: const TextStyle(color: Color(0xCCFFFFFF))),
+          ]),
+        )),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+          onPressed: () async {
+            await eventForm(context, p);
+            if (mounted) setState(() {});
+          },
+          icon: const Icon(Icons.add),
+          label: const Text('Add medical record'),
+        ),
+        const SizedBox(height: 16),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 12,
+          crossAxisSpacing: 12,
+          childAspectRatio: 1.4,
+          children: [
+            _tile(Icons.timeline, 'Medical timeline', TimelineScreen(p)),
+            _tile(Icons.medication_outlined, 'Medicines', MedicinesScreen(p)),
+            _tile(Icons.description_outlined, 'Documents', DocumentsScreen(p)),
+            _tile(Icons.medical_services_outlined, 'Consultations', TimelineScreen(p, category: 'Consultation', title: 'Consultations')),
+            _tile(Icons.local_hospital_outlined, 'Admissions', TimelineScreen(p, category: 'Admission', title: 'Admissions')),
+            _tile(Icons.assignment_outlined, 'Discharge summaries', TimelineScreen(p, category: 'Discharge', title: 'Discharge summaries')),
+            _tile(Icons.currency_rupee, 'Bills & expenses', BillsScreen(p)),
+            _tile(Icons.science_outlined, 'Laboratory reports', TimelineScreen(p, category: 'Laboratory', title: 'Laboratory reports')),
+          ],
+        ),
+      ]),
+    );
+  }
+}
+
+class TimelineScreen extends StatefulWidget {
+  final Person p;
+  final String? category;
+  final String title;
+  const TimelineScreen(this.p, {this.category, this.title = 'Timeline', super.key});
+  @override
+  State<TimelineScreen> createState() => _TlState();
+}
+
+class _TlState extends State<TimelineScreen> {
+  String f = 'All';
+  @override
+  Widget build(BuildContext context) {
+    final list = events
+        .where((e) => e.person == widget.p && (widget.category != null ? e.category == widget.category : (f == 'All' || e.category == f)))
+        .toList()
+      ..sort((a, b) => b.date.compareTo(a.date));
+    return Scaffold(
+      appBar: AppBar(title: Text(widget.title)),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () async {
+          await eventForm(context, widget.p, widget.category);
+          if (mounted) setState(() {});
+        },
+        child: const Icon(Icons.add),
+      ),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 90), children: [
+        if (widget.category == null)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(children: [
+              for (final c in ['All', 'Consultation', 'Laboratory', 'Admission', 'Discharge'])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: ChoiceChip(label: Text(c), selected: f == c, onSelected: (_) => setState(() => f = c)),
+                ),
+            ]),
+          ),
+        if (list.isEmpty)
+          const Padding(padding: EdgeInsets.all(24), child: Text('Nothing here yet. Tap + to add a record.', style: TextStyle(color: muted))),
+        for (final e in list)
+          InkWell(
+            onTap: () async {
+              await Navigator.push(context, MaterialPageRoute(builder: (_) => EventScreen(e)));
+              if (mounted) setState(() {});
+            },
+            child: Container(
+              margin: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(18), border: const Border(left: BorderSide(color: violet, width: 4))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${fmt(e.date)} · ${e.category}', style: const TextStyle(color: muted, fontSize: 13)),
+                Text(e.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+                Text(e.doctor.isEmpty ? e.hospital : '${e.hospital} · ${e.doctor}', style: const TextStyle(color: muted)),
+              ]),
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+class EventScreen extends StatelessWidget {
+  final Event e;
+  const EventScreen(this.e, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: Text(fmt(e.date)), actions: [
+        IconButton(
+          tooltip: 'Delete',
+          icon: const Icon(Icons.delete_outline),
+          onPressed: () async {
+            if (await confirmDelete(context, 'this record')) {
+              events.remove(e);
+              await saveStore();
+              if (context.mounted) Navigator.pop(context);
+            }
+          },
+        ),
+      ]),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text(e.title, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
+        Text(e.doctor.isEmpty ? e.hospital : '${e.hospital} · ${e.doctor}', style: const TextStyle(color: muted)),
+        const SizedBox(height: 8),
+        if (e.summary.isNotEmpty) Text(e.summary),
+        if (e.amount > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Bill: ₹${e.amount}', style: const TextStyle(fontWeight: FontWeight.w600))),
+        const SizedBox(height: 16),
+        Text('Documents (${e.docs.length})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        if (e.docs.isEmpty) const Text('No documents listed.', style: TextStyle(color: muted)),
+        for (final d in e.docs) docRow(context, d, ''),
+      ]),
+    );
+  }
+}
+
+Widget docRow(BuildContext c, String name, String sub) => Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(16)),
+      child: Row(children: [
+        Icon(Icons.picture_as_pdf_outlined, color: accent),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (sub.isNotEmpty) Text(sub, style: const TextStyle(color: muted, fontSize: 12)),
+          ]),
+        ),
+      ]),
+    );
+
+class DocumentsScreen extends StatelessWidget {
+  final Person p;
+  const DocumentsScreen(this.p, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final ev = events.where((e) => e.person == p).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Documents')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (ev.every((e) => e.docs.isEmpty)) const Text('No documents yet. Add document names when you add a medical record.', style: TextStyle(color: muted)),
+        for (final e in ev)
+          for (final d in e.docs) docRow(context, d, '${e.title} · ${fmt(e.date)}'),
+      ]),
+    );
+  }
+}
+
+class MedicinesScreen extends StatefulWidget {
+  final Person p;
+  const MedicinesScreen(this.p, {super.key});
+  @override
+  State<MedicinesScreen> createState() => _MedState();
+}
+
+class _MedState extends State<MedicinesScreen> {
+  Widget _row(Med m) => Container(
+        margin: const EdgeInsets.only(bottom: 8),
+        padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+        decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(14)),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(m.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text('${m.food} · ${m.days} days · until ${fmtDate(m.end)}', style: const TextStyle(color: muted, fontSize: 12)),
+            ]),
+          ),
+          Text('${dose(m.morning)} - ${dose(m.afternoon)} - ${dose(m.night)}', style: const TextStyle(fontWeight: FontWeight.w700)),
+          IconButton(
+            tooltip: 'Delete',
+            icon: const Icon(Icons.delete_outline, size: 20),
+            onPressed: () async {
+              if (await confirmDelete(context, m.name)) {
+                meds.remove(m);
+                await saveStore();
+                if (mounted) setState(() {});
+              }
+            },
+          ),
+        ]),
+      );
+
+  Widget _section(String t, List<Med> l) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(padding: const EdgeInsets.symmetric(vertical: 10), child: Text(t, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700))),
+        if (l.isEmpty) const Text('None.', style: TextStyle(color: muted)),
+        for (final m in l) _row(m),
+      ]);
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = meds.where((m) => m.person == widget.p).toList();
+    final pending = mine.where((m) => !m.confirmed).toList();
+    final now = DateTime.now();
+    final current = mine.where((m) => m.confirmed && m.end.isAfter(now)).toList();
+    final done = mine.where((m) => m.confirmed && !m.end.isAfter(now)).toList();
+    return Scaffold(
+      appBar: AppBar(title: const Text('Medicines')),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () async {
+          await medForm(context, widget.p);
+          if (mounted) setState(() {});
+        },
+        child: const Icon(Icons.add),
+      ),
+      body: ListView(padding: const EdgeInsets.fromLTRB(16, 16, 16, 90), children: [
+        if (pending.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(borderRadius: BorderRadius.circular(18), border: Border.all(color: const Color(0xFFE8A317))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('Check these medicines', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              for (final m in pending) _row(m),
+              FilledButton(
+                onPressed: () async {
+                  for (final m in pending) {
+                    m.confirmed = true;
+                  }
+                  await saveStore();
+                  if (mounted) setState(() {});
+                },
+                child: const Text('Confirm and activate'),
+              ),
+            ]),
+          ),
+        _section('Current', current),
+        _section('Completed', done),
+      ]),
+    );
+  }
+}
+
+class BillsScreen extends StatelessWidget {
+  final Person p;
+  const BillsScreen(this.p, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final b = events.where((e) => e.person == p && e.amount > 0).toList()..sort((a, c) => c.date.compareTo(a.date));
+    final total = b.fold<int>(0, (a, e) => a + e.amount);
+    return Scaffold(
+      appBar: AppBar(title: const Text('Bills & expenses')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        glass(Padding(
+          padding: const EdgeInsets.all(18),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Total medical expenses', style: TextStyle(color: Color(0xCCFFFFFF))),
+            Text('₹$total', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w800, color: Colors.white)),
+            Text('${b.length} bills', style: const TextStyle(color: Color(0xCCFFFFFF))),
+          ]),
+        )),
+        for (final e in b) docRow(context, '₹${e.amount} · ${e.hospital.isEmpty ? e.title : e.hospital}', fmt(e.date)),
+      ]),
+    );
+  }
+}
+
+class BackupScreen extends StatelessWidget {
+  const BackupScreen({super.key});
+
+  Future<void> _restore(BuildContext context) async {
+    final t = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore from backup'),
+        content: TextField(controller: t, maxLines: 6, decoration: const InputDecoration(hintText: 'Paste your backup text here')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restore')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (applyJson(t.text.trim())) {
+      await saveStore();
+      if (context.mounted) say(context, 'Backup restored');
+    } else {
+      if (context.mounted) say(context, 'That does not look like a backup');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Backup')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        const Text('Your records are stored only on this phone. If you lose the phone or reinstall the app, they are gone unless you keep a backup.'),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: exportJson()));
+            if (context.mounted) say(context, 'Backup copied. Paste it into a note or WhatsApp chat with yourself.');
+          },
+          child: const Text('Copy backup to clipboard'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton(onPressed: () => _restore(context), child: const Text('Restore from backup')),
+        const Padding(padding: EdgeInsets.only(top: 20), child: Text('This app keeps records and is not medical advice.', style: TextStyle(color: muted, fontSize: 12))),
+      ]),
+    );
+  }
+}

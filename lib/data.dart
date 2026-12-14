@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -32,8 +33,10 @@ class Event {
   final String date, category, title, hospital, doctor, summary;
   final List<String> docs;
   final int amount;
+  final List<String> files;
   Event(this.person, this.date, this.category, this.title, this.hospital,
-      this.doctor, this.summary, this.docs, this.amount);
+      this.doctor, this.summary, this.docs, this.amount, {List<String>? files})
+      : files = files ?? <String>[];
 }
 
 class Med {
@@ -66,7 +69,7 @@ String exportJson() => jsonEncode({
       ],
       'events': [
         for (final e in events)
-          {'person': e.person.id, 'date': e.date, 'category': e.category, 'title': e.title, 'hospital': e.hospital, 'doctor': e.doctor, 'summary': e.summary, 'docs': e.docs, 'amount': e.amount}
+          {'person': e.person.id, 'date': e.date, 'category': e.category, 'title': e.title, 'hospital': e.hospital, 'doctor': e.doctor, 'summary': e.summary, 'docs': e.docs, 'amount': e.amount, 'files': e.files}
       ],
       'meds': [
         for (final m in meds)
@@ -95,7 +98,7 @@ bool applyJson(String raw) {
       final m = x as Map<String, dynamic>;
       final p = find(m['person'] as String);
       if (p == null) continue;
-      es.add(Event(p, m['date'] as String, m['category'] as String, m['title'] as String, (m['hospital'] ?? '') as String, (m['doctor'] ?? '') as String, (m['summary'] ?? '') as String, List<String>.from(m['docs'] as List), (m['amount'] ?? 0) as int));
+      es.add(Event(p, m['date'] as String, m['category'] as String, m['title'] as String, (m['hospital'] ?? '') as String, (m['doctor'] ?? '') as String, (m['summary'] ?? '') as String, List<String>.from(m['docs'] as List), (m['amount'] ?? 0) as int, files: List<String>.from((m['files'] ?? []) as List)));
     }
     for (final x in (j['meds'] ?? []) as List) {
       final m = x as Map<String, dynamic>;
@@ -179,4 +182,45 @@ Future<String> restoreFromFile() async {
   } catch (e) {
     return 'none';
   }
+}
+
+// Attached files (PDF, photo, Word). A copy is kept inside the app and, when
+// allowed, in the FamilyHealth/files folder so it survives deleting the app.
+Future<String> docsDir() async {
+  final d = Directory('${(await getApplicationDocumentsDirectory()).path}/docs');
+  if (!await d.exists()) await d.create(recursive: true);
+  return d.path;
+}
+
+Future<String?> saveAttachment(String srcPath, String name) async {
+  try {
+    final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
+    final stored = '${DateTime.now().microsecondsSinceEpoch}_$safe';
+    await File(srcPath).copy('${await docsDir()}/$stored');
+    if (await storagePermission()) {
+      final d = Directory('$backupDir/files');
+      if (!await d.exists()) await d.create(recursive: true);
+      await File(srcPath).copy('${d.path}/$stored');
+    }
+    return stored;
+  } catch (e) {
+    return null;
+  }
+}
+
+Future<String?> findAttachment(String stored) async {
+  try {
+    final a = '${await docsDir()}/$stored';
+    if (await File(a).exists()) return a;
+    final b = '$backupDir/files/$stored';
+    if (await File(b).exists()) return b;
+  } catch (e) {
+    return null;
+  }
+  return null;
+}
+
+String shownName(String stored) {
+  final i = stored.indexOf('_');
+  return i < 0 ? stored : stored.substring(i + 1);
 }

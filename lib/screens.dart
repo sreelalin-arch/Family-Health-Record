@@ -1,4 +1,6 @@
 import 'dart:ui';
+import 'package:file_picker/file_picker.dart';
+import 'package:open_filex/open_filex.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'data.dart';
@@ -55,6 +57,43 @@ Future<bool> confirmDelete(BuildContext c, String what) async {
     ),
   );
   return ok == true;
+}
+
+Future<List<String>> pickAttachments() async {
+  final r = await FilePicker.platform.pickFiles(
+    allowMultiple: true,
+    type: FileType.custom,
+    allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'doc', 'docx'],
+  );
+  if (r == null) return [];
+  final out = <String>[];
+  for (final f in r.files) {
+    final p = f.path;
+    if (p == null) continue;
+    final s = await saveAttachment(p, f.name);
+    if (s != null) out.add(s);
+  }
+  return out;
+}
+
+Future<void> openAttachment(BuildContext context, String stored) async {
+  final path = await findAttachment(stored);
+  if (!context.mounted) return;
+  if (path == null) {
+    say(context, 'File not found on this phone');
+    return;
+  }
+  final r = await OpenFilex.open(path);
+  if (r.type != ResultType.done && context.mounted) {
+    say(context, 'Could not open the file. Install a viewer app for this file type.');
+  }
+}
+
+IconData iconFor(String name) {
+  final n = name.toLowerCase();
+  if (n.endsWith('.pdf')) return Icons.picture_as_pdf_outlined;
+  if (n.endsWith('.jpg') || n.endsWith('.jpeg') || n.endsWith('.png')) return Icons.image_outlined;
+  return Icons.description_outlined;
 }
 
 Future<void> personForm(BuildContext context, Person? p) async {
@@ -121,6 +160,7 @@ Future<void> eventForm(BuildContext context, Person p, [String? category]) async
   final sum = TextEditingController();
   final amt = TextEditingController();
   final docs = TextEditingController();
+  final attached = <String>[];
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -145,7 +185,16 @@ Future<void> eventForm(BuildContext context, Person p, [String? category]) async
             TextField(controller: doc, decoration: const InputDecoration(labelText: 'Doctor')),
             TextField(controller: sum, maxLines: 2, decoration: const InputDecoration(labelText: 'Notes (diagnosis, advice)')),
             TextField(controller: amt, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'Bill amount in rupees (optional)')),
-            TextField(controller: docs, decoration: const InputDecoration(labelText: 'Documents (names, separated by commas)')),
+            TextField(controller: docs, decoration: const InputDecoration(labelText: 'Document names (optional, separated by commas)')),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: () async {
+                final n = await pickAttachments();
+                if (n.isNotEmpty) set(() => attached.addAll(n));
+              },
+              icon: const Icon(Icons.attach_file),
+              label: Text(attached.isEmpty ? 'Attach PDF, photo or Word file' : '${attached.length} file(s) attached'),
+            ),
           ]),
         ),
         actions: [
@@ -161,7 +210,7 @@ Future<void> eventForm(BuildContext context, Person p, [String? category]) async
     return;
   }
   final names = docs.text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
-  events.add(Event(p, date, cat, title.text.trim(), hosp.text.trim(), doc.text.trim(), sum.text.trim(), names, int.tryParse(amt.text.trim()) ?? 0));
+  events.add(Event(p, date, cat, title.text.trim(), hosp.text.trim(), doc.text.trim(), sum.text.trim(), names, int.tryParse(amt.text.trim()) ?? 0, files: attached));
   await saveStore();
 }
 
@@ -345,7 +394,7 @@ class _HomeState extends State<HomeScreen> {
   Widget _card(Person p) {
     final mine = events.where((e) => e.person == p);
     final visits = mine.where((e) => e.category == 'Consultation').map((e) => e.date).toList()..sort();
-    final docs = mine.fold<int>(0, (a, e) => a + e.docs.length);
+    final docs = mine.fold<int>(0, (a, e) => a + e.docs.length + e.files.length);
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 12, 8, 36),
       child: GestureDetector(
@@ -485,7 +534,7 @@ class _DashState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final p = widget.p;
     final ev = events.where((e) => e.person == p).toList();
-    final docs = ev.fold<int>(0, (a, e) => a + e.docs.length);
+    final docs = ev.fold<int>(0, (a, e) => a + e.docs.length + e.files.length);
     final spent = ev.fold<int>(0, (a, e) => a + e.amount);
     return Scaffold(
       appBar: AppBar(title: Text(p.name)),
@@ -593,9 +642,16 @@ class _TlState extends State<TimelineScreen> {
   }
 }
 
-class EventScreen extends StatelessWidget {
+class EventScreen extends StatefulWidget {
   final Event e;
   const EventScreen(this.e, {super.key});
+  @override
+  State<EventScreen> createState() => _EvState();
+}
+
+class _EvState extends State<EventScreen> {
+  Event get e => widget.e;
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -619,28 +675,67 @@ class EventScreen extends StatelessWidget {
         if (e.summary.isNotEmpty) Text(e.summary),
         if (e.amount > 0) Padding(padding: const EdgeInsets.only(top: 8), child: Text('Bill: ₹${e.amount}', style: const TextStyle(fontWeight: FontWeight.w600))),
         const SizedBox(height: 16),
-        Text('Documents (${e.docs.length})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
-        if (e.docs.isEmpty) const Text('No documents listed.', style: TextStyle(color: muted)),
-        for (final d in e.docs) docRow(context, d, ''),
+        FilledButton.icon(
+          onPressed: () async {
+            final n = await pickAttachments();
+            if (n.isEmpty) return;
+            e.files.addAll(n);
+            await saveStore();
+            if (mounted) setState(() {});
+          },
+          icon: const Icon(Icons.attach_file),
+          label: const Text('Attach PDF, photo or Word file'),
+        ),
+        const SizedBox(height: 12),
+        Text('Attached files (${e.files.length})', style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+        if (e.files.isEmpty) const Text('No files attached yet.', style: TextStyle(color: muted)),
+        for (final f in e.files)
+          docRow(
+            context,
+            shownName(f),
+            '',
+            icon: iconFor(f),
+            onTap: () => openAttachment(context, f),
+            onDelete: () async {
+              if (await confirmDelete(context, 'this file')) {
+                e.files.remove(f);
+                await saveStore();
+                if (mounted) setState(() {});
+              }
+            },
+          ),
+        if (e.docs.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          const Text('Listed documents', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700)),
+          for (final d in e.docs) docRow(context, d, ''),
+        ],
       ]),
     );
   }
 }
 
-Widget docRow(BuildContext c, String name, String sub) => Container(
+Widget docRow(BuildContext c, String name, String sub, {IconData icon = Icons.picture_as_pdf_outlined, VoidCallback? onTap, VoidCallback? onDelete}) => Container(
       margin: const EdgeInsets.only(top: 10),
-      padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: cardBg, borderRadius: BorderRadius.circular(16)),
-      child: Row(children: [
-        Icon(Icons.picture_as_pdf_outlined, color: accent),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
-            if (sub.isNotEmpty) Text(sub, style: const TextStyle(color: muted, fontSize: 12)),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            Icon(icon, color: accent),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                if (sub.isNotEmpty) Text(sub, style: const TextStyle(color: muted, fontSize: 12)),
+              ]),
+            ),
+            if (onTap != null) const Text('Open', style: TextStyle(color: muted)),
+            if (onDelete != null) IconButton(icon: const Icon(Icons.close, size: 20), tooltip: 'Remove', onPressed: onDelete),
           ]),
         ),
-      ]),
+      ),
     );
 
 class DocumentsScreen extends StatelessWidget {
@@ -652,9 +747,11 @@ class DocumentsScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Documents')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        if (ev.every((e) => e.docs.isEmpty)) const Text('No documents yet. Add document names when you add a medical record.', style: TextStyle(color: muted)),
-        for (final e in ev)
+        if (ev.every((e) => e.docs.isEmpty && e.files.isEmpty)) const Text('No documents yet. Open a record and attach a PDF, photo or Word file.', style: TextStyle(color: muted)),
+        for (final e in ev) ...[
+          for (final f in e.files) docRow(context, shownName(f), '${e.title} · ${fmt(e.date)}', icon: iconFor(f), onTap: () => openAttachment(context, f)),
           for (final d in e.docs) docRow(context, d, '${e.title} · ${fmt(e.date)}'),
+        ],
       ]),
     );
   }

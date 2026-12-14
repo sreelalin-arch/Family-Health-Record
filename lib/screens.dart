@@ -221,6 +221,21 @@ Future<void> medForm(BuildContext context, Person p) async {
   await saveStore();
 }
 
+Future<void> restoreFromPhone(BuildContext context) async {
+  final r = await restoreFromFile();
+  if (!context.mounted) return;
+  say(
+    context,
+    r == 'ok'
+        ? 'Data restored from phone storage'
+        : r == 'denied'
+            ? 'Allow "All files access" for Family Health, then try again'
+            : r == 'bad'
+                ? 'The saved file could not be read'
+                : 'No saved backup found on this phone',
+  );
+}
+
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
   @override
@@ -229,6 +244,54 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeState extends State<HomeScreen> {
   final pc = PageController(viewportFraction: 0.82);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _askStorage());
+  }
+
+  Future<void> _askStorage() async {
+    if (await storagePermission()) {
+      if (people.isEmpty && await backupFileExists() && mounted) {
+        final yes = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Saved data found'),
+            content: const Text('A backup from this phone was found. Restore it now?'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Restore')),
+            ],
+          ),
+        );
+        if (yes == true && mounted) {
+          await restoreFromPhone(context);
+          if (mounted) setState(() {});
+        }
+      }
+      return;
+    }
+    if (!mounted) return;
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keep your data safe'),
+        content: const Text('To keep your records even if the app is deleted, Family Health saves a backup file in the FamilyHealth folder on your phone. Android will ask you to allow "All files access".'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Later')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Allow')),
+        ],
+      ),
+    );
+    if (go != true || !mounted) return;
+    if (await storagePermission(ask: true) && await backupFileExists() && people.isEmpty) {
+      if (mounted) await restoreFromPhone(context);
+    } else {
+      await writeBackupFile();
+    }
+    if (mounted) setState(() {});
+  }
 
   Future<void> _add() async {
     await personForm(context, null);
@@ -317,7 +380,24 @@ class _HomeState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final exit = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Exit app?'),
+            content: const Text('Do you want to close Family Health?'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Stay')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Exit')),
+            ],
+          ),
+        );
+        if (exit == true) SystemNavigator.pop();
+      },
+      child: Scaffold(
       appBar: AppBar(title: const Text('Family records'), actions: [
         IconButton(
           tooltip: 'Backup',
@@ -361,8 +441,19 @@ class _HomeState extends State<HomeScreen> {
           padding: EdgeInsets.symmetric(horizontal: 24),
           child: Text('Swipe to switch person. Tap a card to open it. Press and hold to edit or delete.', textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 13)),
         ),
+        if (people.isEmpty)
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: OutlinedButton(
+              onPressed: () async {
+                await restoreFromPhone(context);
+                if (mounted) setState(() {});
+              },
+              child: const Text('Restore saved data from phone storage'),
+            ),
+          ),
       ]),
-    );
+    ));
   }
 }
 
@@ -707,7 +798,22 @@ class BackupScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text('Backup')),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        const Text('Your records are stored only on this phone. If you lose the phone or reinstall the app, they are gone unless you keep a backup.'),
+        const Text('Your records are saved on this phone. A second copy is kept in the FamilyHealth folder of your phone storage, so it survives deleting the app. If you lose the phone, copy the backup text and keep it somewhere safe.'),
+        const SizedBox(height: 16),
+        FilledButton(
+          onPressed: () async {
+            final ok = await writeBackupFile(ask: true);
+            if (context.mounted) say(context, ok ? 'Saved to the FamilyHealth folder' : 'Not saved. Add a person first and allow "All files access".');
+          },
+          child: const Text('Save to phone storage now'),
+        ),
+        const SizedBox(height: 10),
+        OutlinedButton(
+          onPressed: () async {
+            await restoreFromPhone(context);
+          },
+          child: const Text('Restore from phone storage'),
+        ),
         const SizedBox(height: 16),
         FilledButton(
           onPressed: () async {

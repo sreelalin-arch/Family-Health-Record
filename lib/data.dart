@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const bg = Color(0xFF141517);
@@ -125,4 +127,56 @@ Future<void> loadStore() async {
 Future<void> saveStore() async {
   final sp = await SharedPreferences.getInstance();
   await sp.setString('data', exportJson());
+  await writeBackupFile();
+}
+
+// A copy of your data lives in the FamilyHealth folder of the phone's storage,
+// so it is still there if the app is deleted.
+const backupDir = '/storage/emulated/0/FamilyHealth';
+const backupFile = '$backupDir/family-health-backup.json';
+
+Future<bool> storagePermission({bool ask = false}) async {
+  try {
+    var s = await Permission.manageExternalStorage.status;
+    if (!s.isGranted && ask) s = await Permission.manageExternalStorage.request();
+    return s.isGranted;
+  } catch (e) {
+    return false;
+  }
+}
+
+Future<bool> writeBackupFile({bool ask = false}) async {
+  try {
+    if (people.isEmpty) return false; // never replace a saved backup with empty data
+    if (!await storagePermission(ask: ask)) return false;
+    final d = Directory(backupDir);
+    if (!await d.exists()) await d.create(recursive: true);
+    await File(backupFile).writeAsString(exportJson());
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+Future<bool> backupFileExists() async {
+  try {
+    return await File(backupFile).exists();
+  } catch (e) {
+    return false;
+  }
+}
+
+// Returns ok, denied, none or bad.
+Future<String> restoreFromFile() async {
+  if (!await storagePermission(ask: true)) return 'denied';
+  try {
+    final f = File(backupFile);
+    if (!await f.exists()) return 'none';
+    if (!applyJson(await f.readAsString())) return 'bad';
+    final sp = await SharedPreferences.getInstance();
+    await sp.setString('data', exportJson());
+    return 'ok';
+  } catch (e) {
+    return 'none';
+  }
 }
